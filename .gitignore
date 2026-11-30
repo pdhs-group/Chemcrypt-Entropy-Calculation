@@ -238,5 +238,9 @@ CMY-4L-P81-EXT/WV_Raw_data
 
 evaluation_framework_workflow.png
 
+CMY-4L-P81-EXT/Algo_train_Perf.csv
+CMY-4L-P81-EXT/Attack_Results.json
+CMY-4L-P81-EXT/NonLinear_Attack_Results.json
+
 # AI Agents
 .continue/agents

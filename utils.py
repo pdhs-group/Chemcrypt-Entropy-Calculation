@@ -32,9 +32,18 @@ def save_to_csv(data_array, subfolder, filename, idx = None, col = None):
     data_df.to_csv(f"{subfolder}/{filename}.csv", index= idx is not None, header=col is not None)
     print(f"{filename}.csv - File created")
 
+def _json_default(obj):
+    """Fallback serializer for numpy types that json can't handle natively."""
+    if isinstance(obj, np.ndarray):
+        return obj.tolist()
+    if isinstance(obj, np.generic):
+        return obj.item()
+    raise TypeError(f"Object of type {type(obj).__name__} is not JSON serializable")
+
 def save_dict_to_json(data_dict, output_filename):
+    os.makedirs(os.path.dirname(output_filename) or ".", exist_ok=True)
     with open(output_filename, 'w') as json_file:
-        json.dump(data_dict, json_file, indent=4)
+        json.dump(data_dict, json_file, indent=4, default=_json_default)
         print(f"{output_filename} - File created")
 
 def save_output_to_txt(data, output_filename):

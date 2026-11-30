@@ -5,20 +5,33 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 from scipy import stats
 from attack_utils import *
-from memory_profiler import profile
 
 from experiment import ExperimentConfiguration
+from quantization import QuantizedExperiment
 
 from sklearn.model_selection import train_test_split
+from sklearn.model_selection import LeaveOneGroupOut
+
+from sklearn.base import clone
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
-from sklearn.model_selection import LeaveOneGroupOut
+
 from sklearn.decomposition import PCA
 
 from sklearn.neighbors import KNeighborsClassifier
+
 from sklearn.naive_bayes import GaussianNB
+
 from sklearn.linear_model import LogisticRegression
+from sklearn.linear_model import RidgeClassifier
+from sklearn.linear_model import Lasso
+from sklearn.linear_model import SGDClassifier
+
 from sklearn.svm import SVC
+from sklearn.tree import DecisionTreeClassifier
+from sklearn.ensemble import RandomForestClassifier
+
+from xgboost import XGBClassifier
 
 from sklearn.metrics import accuracy_score, classification_report, confusion_matrix
 
@@ -36,6 +49,7 @@ class ModelExperiment:
     wavelengths: np.ndarray
     layer: int
     groups: np.ndarray
+    quantized: bool
 
     def __post_init__(self) -> None:
         if self.data.ndim != 2:
@@ -61,7 +75,6 @@ class ModelExperiment:
         valid_split: float = 0.33, 
         test_split: float = 0.34,
         group_by_print: bool = True,
-        layer_wise: bool = True,
         exp_layer: int = 0
     ) -> ModelExperiment:
   
@@ -74,7 +87,7 @@ class ModelExperiment:
         wavelengths = exp.wavelengths
         layer = exp_layer
 
-        if layer_wise:
+        if exp_layer > 0 and exp_layer <= 4:
             labels = create_layer_labels(exp.sample_names,exp_layer)
         else:
             labels = exp.sample_names
@@ -133,322 +146,185 @@ class ModelExperiment:
             labels=labels,
             wavelengths=wavelengths,
             layer=exp_layer,
-            groups=groups
+            groups=groups,
+            quantized = False
+        )
+
+    @classmethod
+    def from_Quantized_experimentConfiguration(
+        cls, 
+        Q_exp: QuantizedExperiment, 
+        train_split: float = 0.33, 
+        valid_split: float = 0.33, 
+        test_split: float = 0.34,
+        group_by_print: bool = True,
+        exp_layer: int = 0
+    ) -> ModelExperiment:
+  
+        # Splits an ExperimentConfiguration into train, validation, and test sets. If group_by_print is True, splits 1:1:1 across the physical print sessions/groups.
+
+        if abs(train_split + valid_split + test_split - 1.0) > 1e-5:
+            raise ValueError("Splits must sum to 1.0")
+
+        data = Q_exp.values
+        wavelengths = Q_exp.experiment.wavelengths
+
+        if exp_layer > 0 and exp_layer <= 4:
+            labels = create_layer_labels(Q_exp.experiment.sample_names,exp_layer)
+        else:
+            labels = Q_exp.experiment.sample_names
+
+        if group_by_print:
+            train_idx, valid_idx, test_idx = [], [], []
+            rows_per_print = Q_exp.experiment.measurements_per_print
+            total_prints = Q_exp.experiment.group_total
+            groups = np.zeros(len(data), dtype=int)
+
+            for sample in Q_exp.experiment.variation_names:
+                mask = Q_exp.experiment.sample_names == sample
+                sample_row_indices = np.where(mask)[0]
+                
+                for print_idx in range(total_prints):
+                    start = print_idx * rows_per_print
+                    end = (print_idx + 1) * rows_per_print
+                    print_indices = sample_row_indices[start:end]
+                    groups[print_indices] = print_idx
+
+                    # Assign each print session to train, valid, or test based on print index rotation
+                    target_bucket = print_idx % 3
+                    if target_bucket == 0:
+                        train_idx.extend(print_indices)
+                    elif target_bucket == 1:
+                        valid_idx.extend(print_indices)
+                    else:
+                        test_idx.extend(print_indices)
+
+            train_idx = np.array(train_idx)
+            valid_idx = np.array(valid_idx)
+            test_idx = np.array(test_idx)
+        else:
+            # Random stratified split
+            groups = np.zeros(len(data), dtype=int)
+            train_val_size = train_split + valid_split
+            train_idx, temp_idx = train_test_split(
+                np.arange(len(data)), train_size=train_split/train_val_size, stratify=labels, random_state=42
+            )
+            val_relative = valid_split / (valid_split + test_split)
+            valid_rel_idx, test_rel_idx = train_test_split(
+                temp_idx, train_size=val_relative, stratify=labels[temp_idx], random_state=42
+            )
+            valid_idx = valid_rel_idx
+            test_idx = test_rel_idx
+
+        return cls(
+            name=Q_exp.experiment.name + "-" + Q_exp.algorithm,
+            data=data,
+            train=data[train_idx],
+            train_labels=labels[train_idx],
+            valid=data[valid_idx],
+            valid_labels=labels[valid_idx],
+            test=data[test_idx],
+            test_labels=labels[test_idx],
+            labels=labels,
+            wavelengths=wavelengths,
+            layer=exp_layer,
+            groups=groups,
+            quantized = True
         )
 
 class AttackModel(ABC):
 
+    use_pca: bool = False
+    n_components: int = 10
+    random_state: int = 0
+    variant: str | None = None
+
     @abstractmethod
-    def attack(self, model: ModelExperiment) -> dict[str, Any]:
-        raise NotImplementedError
+    def build_estimator(self) -> tuple[str, Any]:
+        raise NotImplementedError(f"{type(self).__name__} must implement build_estimator()")
 
+    @property
+    def model_name(self) -> str:
+        return type(self).__name__
 
-class KNNClassifier(AttackModel):
-    def __init__(self, n_neighbors: int = 3, use_pca: bool = True, n_components: int = 10):
-        self.n_neighbors = n_neighbors
-        self.use_pca = use_pca
-        self.n_components = n_components
-        self.pipeline = None
-
-    def attack(self, model: ModelExperiment):
-
-        steps = [('scaler', StandardScaler())]
-
+    def build_pipeline(self) -> Pipeline:
+        steps = [("scaler", StandardScaler())]
         if self.use_pca:
-            steps.append(('pca', PCA(n_components=self.n_components)))
+            steps.append(("pca", PCA(n_components=self.n_components)))
+        steps.append(self.build_estimator())
+        return Pipeline(steps)
 
-        steps.append(('knn', KNeighborsClassifier(n_neighbors=self.n_neighbors)))
+    def describe(self, model: ModelExperiment, cross_val: bool) -> str:
+        variant = f"-Type:{self.variant}" if self.variant else ""
+        return (
+            f"{model.name}-{model.layer}-{self.model_name}{variant}"
+            f"-Quantized:{model.quantized}-PCA:{self.use_pca}-CV:{cross_val}"
+        )
 
-        self.pipeline = Pipeline(steps)
+    def attack(self, model: ModelExperiment, cross_val: bool = False) -> dict[str, Any]:
+        desc = self.describe(model, cross_val)
+        perf_log = f"{model.name}/Algo_train_Perf.csv"
+        result = (
+            self._cross_validate(model, desc, perf_log)
+            if cross_val
+            else self._holdout(model, desc, perf_log)
+        )
+        return {"desc": desc, "model": self.model_name, "variant": self.variant, **result}
 
-        self.pipeline.fit(model.train, model.train_labels)
+    def _fit(self, pipeline: Pipeline, X, y, desc: str, perf_log: str) -> None:
+        with PerformanceMonitor(model_name=desc, log_file=perf_log):
+            pipeline.fit(X, y)
 
-        val_preds = self.pipeline.predict(model.valid)
-        val_accuracy = accuracy_score(model.valid_labels, val_preds)
+    def _cross_validate(self, model: ModelExperiment, desc: str, perf_log: str) -> dict[str, Any]:
+        data, labels, groups = model.data, model.labels, model.groups
+        template = self.build_pipeline()
 
-        test_preds = self.pipeline.predict(model.test)
-        test_accuracy = accuracy_score(model.test_labels, test_preds)
-        report = classification_report(model.test_labels, test_preds, output_dict=True, zero_division=0)
-        #conf_matrix = confusion_matrix(model.test_labels, test_preds)
+        fold_train, fold_test = [], []
+        for train_idx, test_idx in LeaveOneGroupOut().split(data, labels, groups):
+            pipeline = clone(template)  
+            self._fit(pipeline, data[train_idx], labels[train_idx], desc, perf_log)
+            fold_train.append(float(accuracy_score(labels[train_idx], pipeline.predict(data[train_idx]))))
+            fold_test.append(float(accuracy_score(labels[test_idx], pipeline.predict(data[test_idx]))))
 
-        print(f"Experiment Model : {model.layer}")
-        print(f"KNN Attack Results (k={self.n_neighbors}, PCA={self.use_pca}):")
-        print(f"Validation Accuracy: {val_accuracy:.4f}")
-        print(f"Test Accuracy:       {test_accuracy:.4f}")
+        max_acc = float(np.max(fold_test)) if fold_test else 0.0
+        mean_train = float(np.mean(fold_train)) if fold_train else 0.0
+        mean_test = float(np.mean(fold_test)) if fold_test else 0.0
+
+        print(f"Model : {desc}")
+        print(f"{self.model_name} Attack Results:")
+        print(f"Mean Train Cross Validation Accuracy: {mean_train:.4f}")
+        print(f"Mean Test Cross Validation Accuracy:  {mean_test:.4f}")
 
         return {
-            "validation_accuracy": val_accuracy,
-            "test_accuracy": test_accuracy,
-            "classification_report": report,
-            #"confusion_matrix": conf_matrix,
-            #"predictions": test_preds,
-            #"test_labels": model.test_labels
-        }
-
-    def cross_validate_attack(self, model: ModelExperiment) -> dict[str, Any]:
-
-        data = model.data
-        labels = model.labels
-        groups = model.groups
-
-        logo = LeaveOneGroupOut()
-
-        steps = [('scaler', StandardScaler())]
-        if self.use_pca:
-            steps.append(('pca', PCA(n_components=self.n_components)))
-        
-        steps.append(('knn', KNeighborsClassifier(n_neighbors=self.n_neighbors)))
-
-        fold_accuracies = []
-        for train_idx, test_idx in logo.split(data, labels, groups):
-            pipeline = Pipeline(steps)
-            pipeline.fit(data[train_idx], labels[train_idx])
-            preds = pipeline.predict(data[test_idx])
-            fold_accuracies.append(accuracy_score(labels[test_idx], preds))
-
-        max_acc = float(np.max(fold_accuracies)) if fold_accuracies else 0.0
-        mean_acc = float(np.mean(fold_accuracies))
-
-        print(f"Experiment Model : {model.layer}")
-        print(f"KNN Attack Results (k={self.n_neighbors}, PCA={self.use_pca}):")
-        print(f"Max CV Accuracy:  {max_acc:.4f}")
-        print(f"Mean CV Accuracy: {mean_acc:.4f}")
-
-        return {
-            "fold_accuracies": fold_accuracies,
+            "mode": "cv",
+            "fold_accuracies": fold_test,
             "max_accuracy": max_acc,
-            "mean_accuracy": mean_acc
+            "mean_train_accuracy": mean_train,
+            "mean_accuracy": mean_test,
         }
 
-class NaiveBayes_Classifier(AttackModel):
-    def __init__(self ,use_pca: bool = True, n_components: int = 10):
-        self.use_pca = use_pca
-        self.n_components = n_components
-        self.pipeline = None
+    def _holdout(self, model: ModelExperiment, desc: str, perf_log: str) -> dict[str, Any]:
+        self.pipeline = self.build_pipeline()
+        self._fit(self.pipeline, model.train, model.train_labels, desc, perf_log)
 
-    def attack(self, model: ModelExperiment):
-
-        steps = [('scaler', StandardScaler())]
-
-        if self.use_pca:
-            steps.append(('pca', PCA(n_components=self.n_components)))
-
-        steps.append(('naive-bayes', GaussianNB()))
-
-        self.pipeline = Pipeline(steps)
-
-        self.pipeline.fit(model.train, model.train_labels)
-
-        val_preds = self.pipeline.predict(model.valid)
-        val_accuracy = accuracy_score(model.valid_labels, val_preds)
-
+        train_acc = float(accuracy_score(model.train_labels, self.pipeline.predict(model.train)))
+        val_acc = float(accuracy_score(model.valid_labels, self.pipeline.predict(model.valid)))
         test_preds = self.pipeline.predict(model.test)
-        test_accuracy = accuracy_score(model.test_labels, test_preds)
-        report = classification_report(model.test_labels, test_preds, output_dict=True,zero_division=0)
-        #conf_matrix = confusion_matrix(model.test_labels, test_preds)
+        test_acc = float(accuracy_score(model.test_labels, test_preds))
 
-        print(f"Experiment Model : {model.layer}")
-        print(f"Naive Bayes Attack Results (PCA={self.use_pca}):")
-        print(f"Validation Accuracy: {val_accuracy:.4f}")
-        print(f"Test Accuracy:       {test_accuracy:.4f}")
-
-        return {
-            "validation_accuracy": val_accuracy,
-            "test_accuracy": test_accuracy,
-            "classification_report": report,
-            #"confusion_matrix": conf_matrix,
-            #"predictions": test_preds,
-            #"test_labels": model.test_labels
-        }
-
-    def cross_validate_attack(self, model: ModelExperiment) -> dict[str, Any]:
-
-        data = model.data
-        labels = model.labels
-        groups = model.groups
-
-        logo = LeaveOneGroupOut()
-
-        steps = [('scaler', StandardScaler())]
-        if self.use_pca:
-            steps.append(('pca', PCA(n_components=self.n_components)))
-        
-        steps.append(('naive-bayes', GaussianNB()))
-
-        fold_accuracies = []
-        for train_idx, test_idx in logo.split(data, labels, groups):
-            pipeline = Pipeline(steps)
-            pipeline.fit(data[train_idx], labels[train_idx])
-            preds = pipeline.predict(data[test_idx])
-            fold_accuracies.append(accuracy_score(labels[test_idx], preds))
-
-        max_acc = float(np.max(fold_accuracies)) if fold_accuracies else 0.0
-        mean_acc = float(np.mean(fold_accuracies))
-
-        print(f"Experiment Model : {model.layer}")
-        print(f"Naive Bayes Attack Results (PCA={self.use_pca}):")
-        print(f"Max CV Accuracy:  {max_acc:.4f}")
-        print(f"Mean CV Accuracy: {mean_acc:.4f}")
+        print(f"Model : {desc}")
+        print(f"{self.model_name} Attack Results:")
+        print(f"Train Accuracy:      {train_acc:.4f}")
+        print(f"Validation Accuracy: {val_acc:.4f}")
+        print(f"Test Accuracy:       {test_acc:.4f}")
 
         return {
-            "fold_accuracies": fold_accuracies,
-            "max_accuracy": max_acc,
-            "mean_accuracy": mean_acc
+            "mode": "holdout",
+            "train_accuracy": train_acc,
+            "validation_accuracy": val_acc,
+            "test_accuracy": test_acc,
+            "classification_report": classification_report(
+                model.test_labels, test_preds, output_dict=True, zero_division=0
+            ),
+            "confusion_matrix": confusion_matrix(model.test_labels, test_preds).tolist(),
         }
-
-class LogisticRegression_classifier(AttackModel):
-    def __init__(self, use_pca: bool = True, n_components = 10, max_iter: int = 1000):
-        self.use_pca = use_pca
-        self.n_components = n_components
-        self.max_iter = max_iter
-        self.pipeline = None
-
-    def attack(self, model: ModelExperiment):
-
-        steps = [('scaler', StandardScaler())]
-
-        if self.use_pca:
-            steps.append(('pca', PCA(n_components=self.n_components)))
-
-        steps.append(("Logistic_Regression", LogisticRegression(max_iter=self.max_iter)))
-
-        self.pipeline = Pipeline(steps)
-
-        self.pipeline.fit(model.train, model.train_labels)
-
-        val_preds = self.pipeline.predict(model.valid)
-        val_accuracy = accuracy_score(model.valid_labels, val_preds)
-
-        test_preds = self.pipeline.predict(model.test)
-        test_accuracy = accuracy_score(model.test_labels, test_preds)
-        report = classification_report(model.test_labels, test_preds, output_dict=True,zero_division=0)
-        #conf_matrix = confusion_matrix(model.test_labels, test_preds)
-
-        print(f"Experiment Model : {model.layer}")
-        print(f"Logistic Regression Attack Results (PCA={self.use_pca}):")
-        print(f"Validation Accuracy: {val_accuracy:.4f}")
-        print(f"Test Accuracy:       {test_accuracy:.4f}")
-
-        return {
-            "validation_accuracy": val_accuracy,
-            "test_accuracy": test_accuracy,
-            "classification_report": report,
-            #"confusion_matrix": conf_matrix,
-            #"predictions": test_preds,
-            #"test_labels": model.test_labels
-        }
-
-    def cross_validate_attack(self, model: ModelExperiment) -> dict[str, Any]:
-
-        data = model.data
-        labels = model.labels
-        groups = model.groups
-
-        logo = LeaveOneGroupOut()
-
-        steps = [('scaler', StandardScaler())]
-        if self.use_pca:
-            steps.append(('pca', PCA(n_components=self.n_components)))
-        
-        steps.append(("Logistic_Regression", LogisticRegression(max_iter=self.max_iter)))
-
-        fold_accuracies = []
-        for train_idx, test_idx in logo.split(data, labels, groups):
-            pipeline = Pipeline(steps)
-            pipeline.fit(data[train_idx], labels[train_idx])
-            preds = pipeline.predict(data[test_idx])
-            fold_accuracies.append(accuracy_score(labels[test_idx], preds))
-
-        max_acc = float(np.max(fold_accuracies)) if fold_accuracies else 0.0
-        mean_acc = float(np.mean(fold_accuracies))
-
-        print(f"Experiment Model : {model.layer}")
-        print(f"Logistic Regression Attack Results (PCA={self.use_pca}):")
-        print(f"Max CV Accuracy:  {max_acc:.4f}")
-        print(f"Mean CV Accuracy: {mean_acc:.4f}")
-
-        return {
-            "fold_accuracies": fold_accuracies,
-            "max_accuracy": max_acc,
-            "mean_accuracy": mean_acc
-        }
-
-
-class SVM_classifier(AttackModel):
-
-    def __init__(self, use_pca: bool = True, n_components = 10, max_iter: int = 1000):
-        self.use_pca = use_pca
-        self.n_components = n_components
-        self.max_iter = max_iter
-        self.pipeline = None
-
-    def attack(self, model: ModelExperiment):
-
-        steps = [('scaler', StandardScaler())]
-
-        if self.use_pca:
-            steps.append(('pca', PCA(n_components=self.n_components)))
-
-        steps.append(("support-vector-machine", SVC(max_iter=self.max_iter)))
-
-        self.pipeline = Pipeline(steps)
-
-        self.pipeline.fit(model.train, model.train_labels)
-
-        val_preds = self.pipeline.predict(model.valid)
-        val_accuracy = accuracy_score(model.valid_labels, val_preds)
-
-        test_preds = self.pipeline.predict(model.test)
-        test_accuracy = accuracy_score(model.test_labels, test_preds)
-        report = classification_report(model.test_labels, test_preds, output_dict=True,zero_division=0)
-        #conf_matrix = confusion_matrix(model.test_labels, test_preds)
-
-        print(f"Experiment Model : {model.layer}")
-        print(f"SVM Attack Results (PCA={self.use_pca}):")
-        print(f"Validation Accuracy: {val_accuracy:.4f}")
-        print(f"Test Accuracy:       {test_accuracy:.4f}")
-
-        return {
-            "validation_accuracy": val_accuracy,
-            "test_accuracy": test_accuracy,
-            "classification_report": report,
-            #"confusion_matrix": conf_matrix,
-            #"predictions": test_preds,
-            #"test_labels": model.test_labels
-        }
-
-    def cross_validate_attack(self, model: ModelExperiment) -> dict[str, Any]:
-
-        data = model.data
-        labels = model.labels
-        groups = model.groups
-
-        logo = LeaveOneGroupOut()
-
-        steps = [('scaler', StandardScaler())]
-        if self.use_pca:
-            steps.append(('pca', PCA(n_components=self.n_components)))
-        
-        steps.append(("support-vector-machine", SVC(max_iter=self.max_iter)))
-
-        fold_accuracies = []
-        for train_idx, test_idx in logo.split(data, labels, groups):
-            pipeline = Pipeline(steps)
-            pipeline.fit(data[train_idx], labels[train_idx])
-            preds = pipeline.predict(data[test_idx])
-            fold_accuracies.append(accuracy_score(labels[test_idx], preds))
-
-        max_acc = float(np.max(fold_accuracies)) if fold_accuracies else 0.0
-        mean_acc = float(np.mean(fold_accuracies))
-
-        print(f"Experiment Model : {model.layer}")
-        print(f"SVM Attack Results (PCA={self.use_pca}):")
-        print(f"Max CV Accuracy:  {max_acc:.4f}")
-        print(f"Mean CV Accuracy: {mean_acc:.4f}")
-
-        return {
-            "fold_accuracies": fold_accuracies,
-            "max_accuracy": max_acc,
-            "mean_accuracy": mean_acc
-        }
-

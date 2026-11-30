@@ -10,6 +10,7 @@ def main():
 	get_raw_wv_data = sys.argv[2] if len(sys.argv) > 2 else "n"
 
 	res_loc = init(config,f"Raw_Data_Analysis")
+	sample_mn = init(config,f"Config Spectra")
 
 	experiment = ExperimentConfiguration.from_directory(config)
 
@@ -25,15 +26,24 @@ def main():
 				print(f"Wavelength {wavelength}mm plot saved...")
 		return
 
-	correlation_matrix = experiment.spearman_matrix_wavelength_correlations()
-	plot_heatmap_matrix(correlation_matrix,f"{res_loc}/Pearson_wv_heatmap.png")
+	#correlation_matrix = experiment.spearman_matrix_wavelength_correlations()
+	#plot_heatmap_matrix(correlation_matrix,f"{res_loc}/Pearson_wv_heatmap.png")
+
+	#std_per_config = experiment.standard_deviation_per_config()
+	#save_to_csv(std_per_config, res_loc, "Average_SD_per_config", idx= experiment.wavelengths.T)
 	
+	for spectra, sample in zip(experiment.mean_per_config(), experiment.variation_names):
+		plot_series(experiment.wavelengths, (spectra, f"{sample} plot measurement", "b"), title=f"{sample} plot", xlabel=f"Wvs", ylabel="Ext",save_path=f"{sample_mn}/{sample}_plot.png")
+
 	#print(experiment.kolmogorov_smirnov_normality_wvs())
 	#print(experiment.kolmogorov_smirnov_normality_configs())
 	#print(experiment.pearson_across_configs())
 	#for spectrum in experiment.data:
 	#	plot_series(experiment.wavelengths,(spectrum, f"CCCC plot measurement 1", "b"),title="CCCC plot",xlabel=f"Wavelengths",ylabel=f"Extinction values")
 	#print(experiment.mutual_information_adjacent_wavelengths())
+
+
+
 
 	"""
 	min_max_array = experiment.calculate_component_min_max()
