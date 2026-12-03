@@ -1,4 +1,4 @@
-import argparse
+import sys
 
 from AttackModel import ModelExperiment
 from LinearAttackModels import *
@@ -12,7 +12,8 @@ LAYERS = 4
 
 warnings.filterwarnings('ignore')
 
-METRICS = {"holdout": "test_accuracy", "cv": "mean_accuracy"}
+METRICS = {"cv": "mean_accuracy"}
+
 
 def build_models(experiment, layers: int = LAYERS) -> list[ModelExperiment]:
 
@@ -20,8 +21,9 @@ def build_models(experiment, layers: int = LAYERS) -> list[ModelExperiment]:
 
     models = []
     for layer in range(1, layers + 1):
-        models.append(ModelExperiment.from_experimentConfiguration(experiment, exp_layer=layer))
-        #models.append(ModelExperiment.from_Quantized_experimentConfiguration(Q_exp=Q_experiment, exp_layer=layer))
+        for show in (True,False):
+            models.append(ModelExperiment.from_experimentConfiguration(experiment, exp_layer=layer, show=show))
+            #models.append(ModelExperiment.from_Quantized_experimentConfiguration(Q_exp=Q_experiment, exp_layer=layer))
     return models
 
 
@@ -54,23 +56,22 @@ def build_non_linear_attackers():
     ]
     return attackers
 
-
 def run_attacks(models, attackers) -> list[dict]:
 
     records = []
     for model in models:
         for attacker in attackers:
-            for cross_val in (False, True):
                 try:
-                    result = attacker.attack(model, cross_val=cross_val)
+                    result = attacker.attack(model)
                 except Exception as exc:  
-                    print(f"[FAILED] {type(attacker).__name__} layer={model.layer} cv={cross_val}: {exc}")
+                    print(f"[FAILED] {type(attacker).__name__} layer={model.layer} dataset={model.dataset}: {exc}")
                     result = {"model": type(attacker).__name__, "variant": attacker.variant,
-                              "mode": "cv" if cross_val else "holdout", "error": repr(exc)}
+                              "mode": "cv", "dataset": model.dataset, "error": repr(exc)}
                 records.append({
                     "layer": model.layer,
                     "quantized": model.quantized,
                     "use_pca": attacker.use_pca,
+                    "dataset": model.dataset,
                     **result,
                 })
     return records
@@ -92,45 +93,48 @@ def best_per_layer(records: list[dict]) -> dict[str, dict]:
 def _run_and_save(experiment, models, attackers, label: str, results_file: str) -> list[dict]:
 
     records = run_attacks(models, attackers)
+    output_modes = {"Stratifed-Group": "GroupCV","Random-Test-Train": "RandomCV",}
 
-    best = best_per_layer(records)
-    for key, r in best.items():
-        metric = METRICS[r["mode"]]
-        print(f"Best {label} [{key}] {metric}={r[metric]:.4f}: {r['model']}"
-              f"{'/' + r['variant'] if r.get('variant') else ''} (PCA={r['use_pca']})")
+    for dataset, suffix in output_modes.items():
+        mode_records = [record for record in records if record["dataset"] == dataset]
+        if not mode_records:
+            continue
 
-    save_dict_to_json(
-        {"experiment": experiment.name, "best_per_layer": best, "results": records},
-        f"{experiment.name}/{results_file}",
-    )
+        best = best_per_layer(mode_records)
+        for key, result in best.items():
+            metric = METRICS[result["mode"]]
+            print(f"Best {label} [{dataset} - {key}] {metric}={result[metric]:.4f}: {result['model']}"
+                  f"{'/' + result['variant'] if result.get('variant') else ''} (PCA={result['use_pca']})")
+
+        save_dict_to_json(
+            {"experiment": experiment.name, "best_per_layer": best, "results": mode_records},
+            f"{experiment.name}/{results_file}_{suffix}.json",
+        )
     return records
 
 
 def run_linear_attacks(experiment, models=None) -> list[dict]:
     models = models if models is not None else build_models(experiment)
-    return _run_and_save(experiment, models, build_linear_attackers(), "linear", "Attack_Results.json")
+    return _run_and_save(experiment, models, build_linear_attackers(), "linear", "Linear_Attack_Results")
 
 
 def run_non_linear_attacks(experiment, models=None) -> list[dict]:
     models = models if models is not None else build_models(experiment)
-    return _run_and_save(experiment, models, build_non_linear_attackers(), "non-linear", "NonLinear_Attack_Results.json")
-
+    return _run_and_save(experiment, models, build_non_linear_attackers(), "non-linear", "NonLinear_Attack_Results")
 
 def main():
-    parser = argparse.ArgumentParser(description="Run modeling attacks on an experiment directory.")
-    parser.add_argument("config", help="Experiment directory (e.g. CMY-4L-P81-EXT)")
-    parser.add_argument("--models", choices=("linear", "non-linear", "all"), default="all",
-                        help="Which attack family to run (default: all)")
-    args = parser.parse_args()
 
-    experiment = ExperimentConfiguration.from_directory(args.config)
+    config = sys.argv[1] if len(sys.argv) > 1 else exit(1)
+    model_type = sys.argv[2].lower() if len(sys.argv) > 2 else "all"
+
+    experiment = ExperimentConfiguration.from_directory(config)
     models = build_models(experiment)  
 
-    if args.models == "linear":
+    if model_type.lower() == "linear":
         print("Running Linear Models........")
         run_linear_attacks(experiment, models)
-    elif args.models == "non-linear":
-        print("Running Non Linear Models........")
+    elif model_type.lower() == "non-linear" or model_type == "nonlinear" :
+        print("Running Non-Linear Models........")
         run_non_linear_attacks(experiment, models)
     else:
         print("Running All Models........")

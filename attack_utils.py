@@ -83,3 +83,43 @@ def create_layer_labels(sample_names, layer: int):
             layer_labels.append(2)
 
     return np.array(layer_labels)
+
+def create_vector_label(sample_names):
+    layer_labels = []
+
+    for sample in sample_names:
+        temp = []
+        for idx in range(len(sample)):
+
+            if list(sample)[idx] == 'C':
+                temp.append(0)
+            elif list(sample)[idx] == 'M':
+                temp.append(1)
+            else:
+                temp.append(2)
+
+        layer_labels.append(temp)
+
+    return np.array(layer_labels)
+
+def assign_group_buckets(total_groups: int,test_split: float) -> dict[int, str]:
+
+    if total_groups < 3:
+        raise ValueError("At least 3 groups are required for a train/valid/test split")
+
+    #n_valid = max(1, int(np.floor(valid_split * total_groups + 0.1)))
+    n_test = max(1, int(np.floor(test_split * total_groups + 0.1)))
+    #n_train = total_groups - n_valid - n_test
+    n_train = total_groups - n_test
+    if n_train < 1:
+        raise ValueError("Splits leave no groups for training")
+
+    buckets: dict[int, str] = {}
+    for g in range(total_groups):
+        if g < n_train:
+            buckets[g] = "train"
+        #elif g < n_train + n_valid:
+        #    buckets[g] = "valid"
+        else:
+            buckets[g] = "test"
+    return buckets

@@ -15,6 +15,7 @@ __all__ = [
     "SGD_VARIANTS",
 ]
 
+SGD_VARIANTS = ("log_reg", "ridge", "lasso", "elasticnet", "lin_svm", "perceptron", "pass_ag")
 
 class LogisticRegression_classifier(AttackModel):
     def __init__(self, use_pca: bool = True, n_components: int = 10, max_iter: int = 1000):
@@ -59,7 +60,7 @@ class LinearSVC_Classifier(AttackModel):
         return "linear_svc", LinearSVC(max_iter=self.max_itr, random_state=self.random_state)
 
 
-SGD_VARIANTS = ("log_reg", "ridge", "lasso", "elasticnet", "lin_svm", "perceptron", "pass_ag")
+
 
 
 class SGD_Classifier(AttackModel):
