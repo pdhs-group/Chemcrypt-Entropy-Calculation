@@ -66,15 +66,16 @@ class DecisionTree_Classifier(AttackModel):
 
 
 class RandomForest_Classifier(AttackModel):
-    def __init__(self, use_pca: bool = True, n_components: int = 10, n_estimators: int = 100):
+    def __init__(self, use_pca: bool = True, n_components: int = 10, n_estimators: int = 100, max_depth: int | None = None):
         self.use_pca = use_pca
         self.n_components = n_components
         self.n_estimators = n_estimators
         self.pipeline = None
+        self.max_depth = max_depth
 
     def build_estimator(self):
         return "random_forest", RandomForestClassifier(
-            n_estimators=self.n_estimators, random_state=self.random_state, n_jobs=-1
+            n_estimators=self.n_estimators, random_state=self.random_state, n_jobs=-1, max_depth=self.max_depth
         )
 
 
@@ -92,7 +93,7 @@ class ExtraTrees_Classifier(AttackModel):
 
 
 class GradientBoosting_Classifier(AttackModel):
-    def __init__(self, use_pca: bool = True, n_components: int = 10, n_estimators: int = 100, learning_rate: float = 0.1):
+    def __init__(self, use_pca: bool = True, n_components: int = 10, n_estimators: int = 100, learning_rate: float = 0.01):
         self.use_pca = use_pca
         self.n_components = n_components
         self.n_estimators = n_estimators

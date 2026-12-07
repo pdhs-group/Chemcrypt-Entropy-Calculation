@@ -12,17 +12,28 @@ LAYERS = 4
 
 warnings.filterwarnings('ignore')
 
-METRICS = {"cv": "mean_accuracy"}
+METRICS = {"holdout": "test_accuracy", "cv": "mean_accuracy"}
 
 
-def build_models(experiment, layers: int = LAYERS) -> list[ModelExperiment]:
+def build_models(
+    experiment,
+    layers: int = LAYERS,
+    include_unseen_configs_cv: bool = True,
+) -> list[ModelExperiment]:
 
     #Q_experiment = StandardDeviationBinner().transform(experiment)
 
     models = []
     for layer in range(1, layers + 1):
-        for show in (True,False):
-            models.append(ModelExperiment.from_experimentConfiguration(experiment, exp_layer=layer, show=show))
+        models.append(ModelExperiment.from_experimentConfiguration(
+            experiment, exp_layer=layer
+        ))
+        if include_unseen_configs_cv:
+            models.append(ModelExperiment.from_experimentConfiguration(
+                experiment,
+                exp_layer=layer,
+                unseen_configs_cv=True,
+            ))
             #models.append(ModelExperiment.from_Quantized_experimentConfiguration(Q_exp=Q_experiment, exp_layer=layer))
     return models
 
@@ -45,7 +56,7 @@ def build_non_linear_attackers():
     attackers = [SVC_Classifier(kernel=kernel, use_pca=True) for kernel in SVC_KERNELS]
     attackers += [
         KNN_Classifier(use_pca=True),
-        DecisionTree_Classifier(use_pca=True),
+        DecisionTree_Classifier(use_pca=True,max_depth=5),
         RandomForest_Classifier(use_pca=True),
         ExtraTrees_Classifier(use_pca=True),
         GradientBoosting_Classifier(use_pca=True),
@@ -62,7 +73,7 @@ def run_attacks(models, attackers) -> list[dict]:
     for model in models:
         for attacker in attackers:
                 try:
-                    result = attacker.attack(model)
+                    result = attacker.attack(model, cross_val=True)
                 except Exception as exc:  
                     print(f"[FAILED] {type(attacker).__name__} layer={model.layer} dataset={model.dataset}: {exc}")
                     result = {"model": type(attacker).__name__, "variant": attacker.variant,
@@ -93,7 +104,10 @@ def best_per_layer(records: list[dict]) -> dict[str, dict]:
 def _run_and_save(experiment, models, attackers, label: str, results_file: str) -> list[dict]:
 
     records = run_attacks(models, attackers)
-    output_modes = {"Stratifed-Group": "GroupCV","Random-Test-Train": "RandomCV",}
+    output_modes = {
+        "Stratifed-Group": "GroupCV",
+        "Unseen-Configurations": "unseen_configs_cv",
+    }
 
     for dataset, suffix in output_modes.items():
         mode_records = [record for record in records if record["dataset"] == dataset]

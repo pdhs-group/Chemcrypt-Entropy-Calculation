@@ -240,8 +240,6 @@ evaluation_framework_workflow.png
 
 CMY-4L-P81-EXT/Algo_train_Perf.csv
 
-CMY-4L-P81-EXT/Linear_Attack_Results_GroupCV.json
-CMY-4L-P81-EXT/Linear_Attack_Results_RandomCV.json
 
 # AI Agents
 .continue/agents
