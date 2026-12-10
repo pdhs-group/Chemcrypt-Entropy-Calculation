@@ -1,3 +1,4 @@
+import json
 import sys
 
 from AttackModel import ModelExperiment
@@ -13,6 +14,8 @@ LAYERS = 4
 warnings.filterwarnings('ignore')
 
 METRICS = {"holdout": "test_accuracy", "cv": "mean_accuracy"}
+
+RESULTS_DIR = "Mod_Attack_Results"  # all attack result JSONs are saved here
 
 
 def build_models(
@@ -38,32 +41,42 @@ def build_models(
     return models
 
 
-def build_linear_attackers():
+def build_class_model(experiment, exp_layer: int = 0) -> list[ModelExperiment]:
+    # exp_layer 0: every configuration is its own class, (N,) labels
+    return [ModelExperiment.from_experimentConfiguration(experiment, exp_layer=exp_layer)]
+
+
+def build_vector_model(experiment, exp_layer: int = 5) -> list[ModelExperiment]:
+    # exp_layer > 4: (N, 4) vector labels, for models with vector outputs (e.g. neural networks)
+    return [ModelExperiment.from_experimentConfiguration(experiment, exp_layer=exp_layer)]
+
+
+def build_linear_attackers(pca: bool = True):
 
     attackers = [
-        NaiveBayes_Classifier(use_pca=True),
-        LogisticRegression_classifier(use_pca=True),
-        RidgeClassifier_Model(use_pca=True),
-        LinearSVC_Classifier(use_pca=True),
-        LDA_classifier(use_pca=True),
+        NaiveBayes_Classifier(use_pca=pca),
+        LogisticRegression_classifier(use_pca=pca),
+        RidgeClassifier_Model(use_pca=pca),
+        LinearSVC_Classifier(use_pca=pca),
+        LDA_classifier(use_pca=pca),
     ]
-    attackers += [SGD_Classifier(use_pca=True, algo=variant) for variant in SGD_VARIANTS]
+    attackers += [SGD_Classifier(use_pca=pca, algo=variant) for variant in SGD_VARIANTS]
     return attackers
 
 
-def build_non_linear_attackers():
+def build_non_linear_attackers(pca: bool = True):
 
-    attackers = [SVC_Classifier(kernel=kernel, use_pca=True) for kernel in SVC_KERNELS]
+    attackers = [SVC_Classifier(kernel=kernel, use_pca=pca) for kernel in SVC_KERNELS]
     attackers += [
-        KNN_Classifier(use_pca=True),
-        DecisionTree_Classifier(use_pca=True,max_depth=5),
-        RandomForest_Classifier(use_pca=True),
-        ExtraTrees_Classifier(use_pca=True),
-        GradientBoosting_Classifier(use_pca=True),
-        XGBoost_Classifier(use_pca=True),
-        LightGBM_Classifier(use_pca=True),
-        CatBoost_Classifier(use_pca=True),
-        QDA_Classifier(use_pca=True),
+        KNN_Classifier(use_pca=pca),
+        DecisionTree_Classifier(use_pca=pca),
+        RandomForest_Classifier(use_pca=pca),
+        ExtraTrees_Classifier(use_pca=pca),
+        GradientBoosting_Classifier(use_pca=pca),
+        XGBoost_Classifier(use_pca=pca),
+        LightGBM_Classifier(use_pca=pca),
+        CatBoost_Classifier(use_pca=pca),
+        QDA_Classifier(use_pca=pca),
     ]
     return attackers
 
@@ -122,38 +135,90 @@ def _run_and_save(experiment, models, attackers, label: str, results_file: str) 
 
         save_dict_to_json(
             {"experiment": experiment.name, "best_per_layer": best, "results": mode_records},
-            f"{experiment.name}/{results_file}_{suffix}.json",
+            f"{experiment.name}/{RESULTS_DIR}/{results_file}_{suffix}.json",
         )
     return records
 
 
-def run_linear_attacks(experiment, models=None) -> list[dict]:
+def run_linear_attacks(experiment, results_file: str = "Linear_Attack_Results", use_pca: bool = True, models=None) -> list[dict]:
     models = models if models is not None else build_models(experiment)
-    return _run_and_save(experiment, models, build_linear_attackers(), "linear", "Linear_Attack_Results")
+    return _run_and_save(experiment, models, build_linear_attackers(use_pca), "linear", results_file)
 
 
-def run_non_linear_attacks(experiment, models=None) -> list[dict]:
+def run_non_linear_attacks(experiment, results_file: str = "NonLinear_Attack_Results", use_pca: bool = True, models=None) -> list[dict]:
     models = models if models is not None else build_models(experiment)
-    return _run_and_save(experiment, models, build_non_linear_attackers(), "non-linear", "NonLinear_Attack_Results")
+    return _run_and_save(experiment, models, build_non_linear_attackers(use_pca), "non-linear", results_file)
+
+def attacker_from_record(record: dict):
+    # Rebuild an attacker from a saved result record (model name, variant, use_pca)
+    cls = globals()[record["model"]]
+    kwargs = {"use_pca": record["use_pca"]}
+    if cls is SGD_Classifier:
+        kwargs["algo"] = record["variant"]
+    elif cls is SVC_Classifier:
+        kwargs["kernel"] = record["variant"]
+    return cls(**kwargs)
+
+
+def build_best_attackers(experiment, results_files=("Linear_Attack_Results", "NonLinear_Attack_Results")):
+    # Unique best attackers per layer (Stratified-Group CV) from the saved layer results
+    seen, attackers = set(), []
+    for results_file in results_files:
+        with open(f"{experiment.name}/{RESULTS_DIR}/{results_file}_GroupCV.json") as fh:
+            best = json.load(fh)["best_per_layer"]
+        for record in best.values():
+            key = (record["model"], record.get("variant"), record["use_pca"])
+            if key not in seen:
+                seen.add(key)
+                attackers.append(attacker_from_record(record))
+    return attackers
+
+
+def run_best_class_attacks(experiment, results_file: str = "Best_Attack_Results_Class") -> list[dict]:
+    # Full-key (81-class) recovery using only the best attackers found for the layer models
+    attackers = build_best_attackers(experiment)
+    return _run_and_save(experiment, build_class_model(experiment), attackers, "best-class", results_file)
+
+
+def run_neural_attacks(experiment, results_file: str = "Neural_Attack_Results") -> list[dict]:
+    # Placeholder: neural network with vector outputs on (N, 4) vector labels
+    raise NotImplementedError("Neural network attacker not implemented yet")
+
 
 def main():
 
     config = sys.argv[1] if len(sys.argv) > 1 else exit(1)
     model_type = sys.argv[2].lower() if len(sys.argv) > 2 else "all"
 
+    if model_type == "best-class":
+        print("Running best layer attackers on class model........")
+        run_best_class_attacks(ExperimentConfiguration.from_directory(config))
+        return
+
+    if model_type == "neural":
+        print("Running Neural Network Models........")
+        run_neural_attacks(ExperimentConfiguration.from_directory(config))
+        return
+
+    # layer models by default; class labels only via best-class; vector labels only for neural networks
     experiment = ExperimentConfiguration.from_directory(config)
-    models = build_models(experiment)  
+    suffix = ""
+    use_pca = not (len(sys.argv) > 3 and sys.argv[3].lower() == "nopca")
+    if not use_pca:
+        suffix += "_NoPCA"
+    lin_file = f"Linear_Attack_Results{suffix}"
+    nonlin_file = f"NonLinear_Attack_Results{suffix}"
 
     if model_type.lower() == "linear":
         print("Running Linear Models........")
-        run_linear_attacks(experiment, models)
+        run_linear_attacks(experiment, lin_file, use_pca)
     elif model_type.lower() == "non-linear" or model_type == "nonlinear" :
         print("Running Non-Linear Models........")
-        run_non_linear_attacks(experiment, models)
+        run_non_linear_attacks(experiment, nonlin_file, use_pca)
     else:
         print("Running All Models........")
-        run_linear_attacks(experiment,models)
-        run_non_linear_attacks(experiment,models)
+        run_linear_attacks(experiment, lin_file, use_pca)
+        run_non_linear_attacks(experiment, nonlin_file, use_pca)
 
 
 if __name__ == "__main__":

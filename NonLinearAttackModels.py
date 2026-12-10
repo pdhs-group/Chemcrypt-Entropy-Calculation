@@ -25,6 +25,7 @@ __all__ = [
 
 
 SVC_KERNELS = ("rbf", "poly", "sigmoid")
+DEPTH = 5
 
 
 class SVC_Classifier(AttackModel):
@@ -55,7 +56,7 @@ class KNN_Classifier(AttackModel):
 
 
 class DecisionTree_Classifier(AttackModel):
-    def __init__(self, use_pca: bool = True, n_components: int = 10, max_depth: int | None = None):
+    def __init__(self, use_pca: bool = True, n_components: int = 10, max_depth: int | None = DEPTH):
         self.use_pca = use_pca
         self.n_components = n_components
         self.max_depth = max_depth
@@ -66,7 +67,7 @@ class DecisionTree_Classifier(AttackModel):
 
 
 class RandomForest_Classifier(AttackModel):
-    def __init__(self, use_pca: bool = True, n_components: int = 10, n_estimators: int = 100, max_depth: int | None = None):
+    def __init__(self, use_pca: bool = True, n_components: int = 10, n_estimators: int = 10, max_depth: int | None = DEPTH):
         self.use_pca = use_pca
         self.n_components = n_components
         self.n_estimators = n_estimators
@@ -80,34 +81,36 @@ class RandomForest_Classifier(AttackModel):
 
 
 class ExtraTrees_Classifier(AttackModel):
-    def __init__(self, use_pca: bool = True, n_components: int = 10, n_estimators: int = 100):
+    def __init__(self, use_pca: bool = True, n_components: int = 10, n_estimators: int = 50, max_depth: int | None = DEPTH):
         self.use_pca = use_pca
         self.n_components = n_components
         self.n_estimators = n_estimators
+        self.max_depth = max_depth
         self.pipeline = None
 
     def build_estimator(self):
         return "extra_trees", ExtraTreesClassifier(
-            n_estimators=self.n_estimators, random_state=self.random_state, n_jobs=-1
+            n_estimators=self.n_estimators, random_state=self.random_state, n_jobs=-1, max_depth=self.max_depth
         )
 
 
 class GradientBoosting_Classifier(AttackModel):
-    def __init__(self, use_pca: bool = True, n_components: int = 10, n_estimators: int = 100, learning_rate: float = 0.01):
+    def __init__(self, use_pca: bool = True, n_components: int = 10, n_estimators: int = 10, learning_rate: float = 0.01, max_depth: int | None = DEPTH):
         self.use_pca = use_pca
         self.n_components = n_components
         self.n_estimators = n_estimators
         self.learning_rate = learning_rate
+        self.max_depth = max_depth
         self.pipeline = None
 
     def build_estimator(self):
         return "gradient_boosting", GradientBoostingClassifier(
-            n_estimators=self.n_estimators, learning_rate=self.learning_rate, random_state=self.random_state
-        )
+            n_estimators=self.n_estimators, learning_rate=self.learning_rate, random_state=self.random_state, max_depth=self.max_depth
+            )
 
 
 class XGBoost_Classifier(AttackModel):
-    def __init__(self, use_pca: bool = True, n_components: int = 10, n_estimators: int = 100, learning_rate: float = 0.1):
+    def __init__(self, use_pca: bool = True, n_components: int = 10, n_estimators: int = 10, learning_rate: float = 0.1):
         self.use_pca = use_pca
         self.n_components = n_components
         self.n_estimators = n_estimators
@@ -117,38 +120,40 @@ class XGBoost_Classifier(AttackModel):
     def build_estimator(self):
         return "xgboost", XGBClassifier(
             n_estimators=self.n_estimators, learning_rate=self.learning_rate,
-            random_state=self.random_state, eval_metric="mlogloss", verbosity=0,
+            random_state=self.random_state, eval_metric="mlogloss", verbosity=0
         )
 
 
 class LightGBM_Classifier(AttackModel):
-    def __init__(self, use_pca: bool = True, n_components: int = 10, n_estimators: int = 100, learning_rate: float = 0.1):
+    def __init__(self, use_pca: bool = True, n_components: int = 10, n_estimators: int = 10, learning_rate: float = 0.1, max_depth: int | None = DEPTH):
         self.use_pca = use_pca
         self.n_components = n_components
         self.n_estimators = n_estimators
         self.learning_rate = learning_rate
+        self.max_depth = max_depth
         self.pipeline = None
 
     def build_estimator(self):
         return "lightgbm", LGBMClassifier(
             n_estimators=self.n_estimators, learning_rate=self.learning_rate,
-            random_state=self.random_state, verbose=-1,
+            random_state=self.random_state, verbose=-1,max_depth=self.max_depth
         )
 
 
 class CatBoost_Classifier(AttackModel):
-    def __init__(self, use_pca: bool = True, n_components: int = 10, iterations: int = 200, learning_rate: float = 0.1):
+    def __init__(self, use_pca: bool = True, n_components: int = 10, iterations: int = 50, learning_rate: float = 0.1, max_depth: int | None = DEPTH):
         self.use_pca = use_pca
         self.n_components = n_components
         self.iterations = iterations
         self.learning_rate = learning_rate
+        self.max_depth = max_depth
         self.pipeline = None
 
     def build_estimator(self):
         # allow_writing_files=False stops CatBoost creating a catboost_info/ directory
         return "catboost", CatBoostClassifier(
             iterations=self.iterations, learning_rate=self.learning_rate,
-            random_seed=self.random_state, verbose=0, allow_writing_files=False,
+            random_seed=self.random_state, verbose=0, allow_writing_files=False,max_depth=self.max_depth
         )
 
 

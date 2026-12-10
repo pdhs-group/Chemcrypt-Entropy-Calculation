@@ -42,8 +42,8 @@ class ModelExperiment:
     def __post_init__(self) -> None:
         if self.data.ndim != 2:
             raise ValueError("data must be a two-dimensional array")
-        if self.labels.ndim != 1:
-            raise ValueError("labels must be a one-dimensional array")
+        if self.labels.ndim not in (1, 2):
+            raise ValueError("labels must be a one- or two-dimensional array")
         if self.data.shape[0] != len(self.labels):
             raise ValueError("Each data row must have one label")
         if self.data.shape[1] != len(self.wavelengths):
@@ -88,8 +88,10 @@ class ModelExperiment:
 
         if exp_layer > 0 and exp_layer <= 4:
             labels = create_layer_labels(exp.sample_names,exp_layer)
+        elif exp_layer == 0:
+            labels = create_class_label(exp.sample_names)   # one class per configuration
         else:
-            labels = create_vector_label(exp.sample_names)
+            labels = create_vector_label(exp.sample_names)  # (N, 4) vector label
 
         groups = cls._print_group_ids(
             exp.sample_names, exp.measurements_per_print
@@ -323,8 +325,8 @@ class AttackModel(ABC):
                     )
             pipeline = clone(template)  
             self._fit(pipeline, data[train_idx], labels[train_idx], desc, perf_log)
-            fold_train.append(float(accuracy_score(labels[train_idx], pipeline.predict(data[train_idx]))))
-            fold_test.append(float(accuracy_score(labels[test_idx], pipeline.predict(data[test_idx]))))
+            fold_train.append(label_accuracy(labels[train_idx], pipeline.predict(data[train_idx])))
+            fold_test.append(label_accuracy(labels[test_idx], pipeline.predict(data[test_idx])))
 
         max_acc = float(np.max(fold_test)) if fold_test else 0.0
         mean_train = float(np.mean(fold_train)) if fold_train else 0.0

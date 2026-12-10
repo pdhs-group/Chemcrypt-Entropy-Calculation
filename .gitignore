@@ -219,27 +219,25 @@ __marimo__/
 
 # Output Files
 CMY-4L-P81-EXT/calculation_binning_output
-CMY-6L-PM90-EXT/calculation_binning_output
-CMY-6L-PM90-REF/calculation_binning_output
-
 CMY-4L-P81-EXT/calculation_entropy_frame
-CMY-6L-PM90-EXT/calculation_entropy_frame
-CMY-6L-PM90-REF/calculation_entropy_frame
-
 CMY-4L-P81-EXT/Binary_Transformation
+CMY-4L-P81-EXT/calculation_entropy_all
+CMY-4L-P81-EXT/Raw_Data_Analysis
+CMY-4L-P81-EXT/WV_Raw_data
+CMY-4L-P81-EXT/Algo_train_Perf.csv
+CMY-4L-P81-EXT/Mod_Attack_Results
+CMY-4L-P81-EXT/Config Spectra
+
+CMY-6L-PM90-EXT/calculation_binning_output
+CMY-6L-PM90-EXT/calculation_entropy_frame
 CMY-6L-PM90-EXT/Binary_Transformation
+
+
+CMY-6L-PM90-REF/calculation_binning_output
+CMY-6L-PM90-REF/calculation_entropy_frame
 CMY-6L-PM90-REF/Binary_Transformation
 
-CMY-4L-P81-EXT/calculation_entropy_all
-
-CMY-4L-P81-EXT/Raw_Data_Analysis
-
-CMY-4L-P81-EXT/WV_Raw_data
-
 evaluation_framework_workflow.png
-
-CMY-4L-P81-EXT/Algo_train_Perf.csv
-
 
 # AI Agents
 .continue/agents

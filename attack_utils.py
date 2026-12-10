@@ -68,39 +68,41 @@ class PerformanceMonitor:
 
 
 def create_layer_labels(sample_names, layer: int):
+    n_layers = len(sample_names[0])
+    if layer < 1 or layer > n_layers:
+        raise ValueError(f"Layer must be between 1 and {n_layers}")
 
-    if layer > len(sample_names[0]) or layer < 1:
-        raise ValueError(f"Layer cannot exceed 4 or be less than 1")
-    
-    layer_labels = []
-
-    for sample in sample_names:
-        if list(sample)[layer-1] == 'C':
-            layer_labels.append(0)
-        elif list(sample)[layer-1] == 'M':
-            layer_labels.append(1)
-        else:
-            layer_labels.append(2)
-
-    return np.array(layer_labels)
+    mapping = {'C': 0, 'M': 1, 'Y': 2}
+    return np.array([mapping[s[layer - 1]] for s in sample_names])
 
 def create_vector_label(sample_names):
+    # (N, layers) array: one C=0, M=1, Y=2 value per layer (for vector-output models)
     layer_labels = []
 
-    for sample in sample_names:
-        temp = []
-        for idx in range(len(sample)):
-
-            if list(sample)[idx] == 'C':
-                temp.append(0)
-            elif list(sample)[idx] == 'M':
-                temp.append(1)
-            else:
-                temp.append(2)
-
-        layer_labels.append(temp)
+    mapping = {'C': 0, 'M': 1, 'Y': 2}
+    layer_labels = [[mapping[ch] for ch in sample] for sample in sample_names]
 
     return np.array(layer_labels)
+
+def create_class_label(sample_names):
+    # (N,) array: every full configuration (e.g. "CCMY") is its own class (base-3 id)
+    class_labels = []
+    digit = {'C': 0, 'M': 1}
+
+    for sample in sample_names:
+        value = 0
+        for ch in sample:
+            value = value * 3 + digit.get(ch, 2)
+        class_labels.append(value)
+
+    return np.array(class_labels)
+
+def label_accuracy(y_true, y_pred) -> float:
+    # Exact-match accuracy; for (N, k) vector labels a row is correct only if all k values match
+    y_true, y_pred = np.asarray(y_true), np.asarray(y_pred)
+    if y_true.ndim == 1:
+        return float(np.mean(y_true == y_pred))
+    return float(np.mean(np.all(y_true == y_pred.reshape(y_true.shape), axis=1)))
 
 def assign_group_buckets(total_groups: int,test_split: float) -> dict[int, str]:
 

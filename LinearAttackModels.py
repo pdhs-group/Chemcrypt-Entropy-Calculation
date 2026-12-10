@@ -60,9 +60,6 @@ class LinearSVC_Classifier(AttackModel):
         return "linear_svc", LinearSVC(max_iter=self.max_itr, random_state=self.random_state)
 
 
-
-
-
 class SGD_Classifier(AttackModel):
     def __init__(self, use_pca: bool = True, n_components: int = 10, alpha: float = 1.0, algo: str = "lin_svm"):
         algo = algo.lower()
