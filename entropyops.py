@@ -1,175 +1,76 @@
-import numpy as np
-import matplotlib.pyplot as plt
-from collections import defaultdict
-import pandas as pd
+"""Unified entropy utilities for raw-value and binned analyses."""
+
+from collections import defaultdict, Counter
 import math
-import json
+import matplotlib.pyplot as plt
+import numpy as np
 
-def load_data(data_path,sample_name_path,wavelength_path):
-
-    extinction = np.load(data_path).round(2)  
-    sample_names = np.load(sample_name_path)
-    wavelengths = np.load(wavelength_path).round(2)  
-    return extinction, sample_names, wavelengths
-
-def compute_sample_mean(extinction, sample_names):
-
-    unique_samples = np.unique(sample_names)
-    row_str = unique_samples.astype(str).reshape(-1, 1)
-    
-    mean_values = np.array([np.mean(extinction[sample_names == sample], axis=0) for sample in unique_samples]).round(2)
-    combined_mean = np.hstack([row_str, mean_values])    
-    
-    return unique_samples, mean_values, combined_mean
-
-def compute_probability(extinction, max_output_size):
-
-    wavelengths = list(max_output_size.keys())
-    num_wavelengths = len(wavelengths)
-    total = extinction.shape[0]  # Total number of samples
-
-    distributions = defaultdict(lambda: defaultdict(int))
-
-    for i in range(num_wavelengths):
-        values = extinction[:, i].round(2)  
-
-        unique, counts = np.unique(values, return_counts=True, sorted=False)
-        for unique_val, cnt in zip(unique, counts):
-            distributions[wavelengths[i]][unique_val] = cnt / total                     # Probability calculation
-
-    return distributions
+from utils import *
 
 def wavelength_value_frequency_lookup_matrix(extinction, max_output_size):
-
-    wavelengths = list(max_output_size.keys())
-    num_wavelengths = len(wavelengths)
     frequency_matrix = np.empty(extinction.shape, dtype=int)
-
-    for i in range(num_wavelengths):
-        values = extinction[:, i].round(2)  
-        unique, counts = np.unique(values, return_counts=True, sorted=False)
+    for index in range(extinction.shape[1]):
+        values = extinction[:, index].round(2)
+        unique, counts = np.unique(values, return_counts=True)
         count_dict = dict(zip(unique, counts))
-        frequency_matrix[:, i] = [count_dict.get(val, 0) for val in values]  
-
+        frequency_matrix[:, index] = [count_dict.get(value, 0) for value in values]
     return frequency_matrix
 
-def build_probability_matrix(data, probabilities):
-    prob_matrix = np.empty(data.shape)
-    wavelengths = list(probabilities.keys())
 
-    for i in range(data.shape[0]):
-        for j in range(data.shape[1]):
-            wl = wavelengths[j]
-            value = data[i, j]
-            prob_matrix[i, j] = probabilities[wl].get(value, 0)                         # Default 0 if value not found
-    
-    return prob_matrix
+def build_probability_matrix(data, probabilities):
+    wavelengths = list(probabilities.keys())
+    probability_matrix = np.empty(data.shape)
+    for row_index in range(data.shape[0]):
+        for column_index in range(data.shape[1]):
+            wavelength = wavelengths[column_index]
+            probability_matrix[row_index, column_index] = probabilities[wavelength].get(
+                data[row_index, column_index], 0
+            )
+    return probability_matrix
+
 
 def build_entropy_matrix(data, probabilities):
-    entropy_matrix = np.empty(data.shape)
     wavelengths = list(probabilities.keys())
-
-    for i in range(data.shape[0]):
-        for j in range(data.shape[1]):
-            wl = wavelengths[j]
-            value = data[i, j]
-            prob = probabilities[wl].get(value, 1e-10)
-            prob = max(prob, 1e-10)  
-            entropy_matrix[i, j] = -prob * math.log2(prob)                              # Entropy calculation
-    
+    entropy_matrix = np.empty(data.shape)
+    for row_index in range(data.shape[0]):
+        for column_index in range(data.shape[1]):
+            wavelength = wavelengths[column_index]
+            probability = max(
+                probabilities[wavelength].get(data[row_index, column_index], 1e-10),
+                1e-10,
+            )
+            entropy_matrix[row_index, column_index] = -probability * math.log2(probability)
     return entropy_matrix
+
 
 def calculate_information_content_per_sample(data, probabilities, sample_names):
     wavelengths = list(probabilities.keys())
-    num_samples, num_wavelengths = data.shape
+    information = np.empty((data.shape[0], 1))
+    for row_index in range(data.shape[0]):
+        total_information = 0.0
+        for column_index in range(data.shape[1]):
+            wavelength = wavelengths[column_index]
+            probability = max(
+                probabilities[wavelength].get(data[row_index, column_index], 1e-10),
+                1e-10,
+            )
+            total_information += -math.log2(probability)
+        information[row_index, 0] = total_information
+    combined = np.hstack([sample_names.astype(str).reshape(-1, 1), information])
+    return combined, np.mean(information)
 
-    info_per_sample = np.empty((num_samples, 1))
-
-    for i in range(num_samples):
-        total_info = 0.0
-        for j in range(num_wavelengths):
-            wl = wavelengths[j]
-            value = data[i, j]
-            p = probabilities[wl].get(value, 1e-10)
-            p = max(p, 1e-10)               
-            total_info += -math.log2(p)     
-        info_per_sample[i, 0] = total_info
-
-    row_str = sample_names.astype(str).reshape(-1, 1)
-    combined_result = np.hstack([row_str, info_per_sample])
-    average_info = np.mean(info_per_sample)
-
-    return combined_result, average_info
 
 def calculate_max_entropy(max_output_per_wavelength):
-    
-    max_entropy = 0
-    for size in max_output_per_wavelength.values():
-        max_entropy += math.log2(size)
-    return max_entropy
+    return sum(math.log2(size) for size in max_output_per_wavelength.values())
 
-def calculate_entropy_per_wavelength(distributions):
-    entropy_per_wavelength = []
-    for wl, dist in distributions.items():
-        entropy = sum(-p * math.log2(p) for p in dist.values() if p > 0)
-        entropy_per_wavelength.append((wl, entropy))
-    
-    average_entropy_per_wavelength = sum(x[1] for x in entropy_per_wavelength) / len(entropy_per_wavelength)
-    total_average_entropy = sum(x[1] for x in entropy_per_wavelength)
 
-    return entropy_per_wavelength, average_entropy_per_wavelength, total_average_entropy
+def calculate_max_output_size_per_wavelength(data, wavelengths):
+    return {wavelengths[index]: len(np.unique(data[:, index])) for index in range(data.shape[1])}
 
-def get_min_max_per_wavelength(extinction, wavelengths):
-
-    num_wavelengths = len(wavelengths)
-    min_max_dict = {}
-
-    for i in range(num_wavelengths):
-        wl = wavelengths[i]
-        values = extinction[:, i]
-        min_val = np.min(values)
-        max_val = np.max(values)
-        min_max_dict[float(wl)] = {"min": float(min_val), "max": float(max_val)}
-
-    return min_max_dict
-
-def data_to_dataframe(extinction, sample_names, wavelengths): 
-    return pd.DataFrame(extinction, index=sample_names, columns=wavelengths)
-
-def combine_arrays(data,row,column):
-    data_str = data.astype(float)
-    row_str = row.astype(str).reshape(-1, 1)
-    column_str = column.astype(float).reshape(1, -1)
-    corner = np.array([['']])
-
-    return np.block([[corner, column_str], [row_str, data_str]])
-
-def plot_distributions(wavelengths, distributions):
-
-    num_wavelengths = len(wavelengths)
-    fig, axes = plt.subplots(num_wavelengths, 1, figsize=(10, 4 * num_wavelengths))
-    if num_wavelengths == 1:
-        axes = [axes]
-
-    for i, ax in enumerate(axes):
-        wl = wavelengths[i]
-        dist = distributions[i]
-        values, probs = zip(*sorted(dist.items()))
-        ax.bar(values, probs)
-        ax.set_title(f"Wavelength: {wl:.2f} nm")
-        ax.set_xlabel("Extinction Value")
-        ax.set_ylabel("Probability")
-
-    plt.tight_layout()
-    plt.savefig("probability_distributions.png")
-    plt.show()
 
 def plot_entropy_per_sample(entropy_per_sample, output_filename):
-    sample_names = entropy_per_sample[:, 0]
-    entropy_values = entropy_per_sample[:, 1].astype(float)
-
     plt.figure(figsize=(12, 6))
-    plt.bar(sample_names, entropy_values)
+    plt.bar(entropy_per_sample[:, 0], entropy_per_sample[:, 1].astype(float))
     plt.title("Entropy per Sample")
     plt.xlabel("Sample Name")
     plt.ylabel("Entropy")
@@ -177,44 +78,235 @@ def plot_entropy_per_sample(entropy_per_sample, output_filename):
     plt.tight_layout()
     plt.savefig(output_filename)
 
-def calculate_max_output_size_per_wavelength(data, wavelengths):
-    max_output_size = defaultdict(int)
 
-    for i in range(data.shape[1]):
-        unique_values = np.unique(data[:, i])
-        max_output_size[wavelengths[i]] = len(unique_values)
+def calculate_wavelength_min_max(data, wavelengths):
+    wavelength_min = data.min(axis=0)
+    wavelength_max = data.max(axis=0)
+    return np.column_stack((wavelengths, wavelength_min, wavelength_max))
 
-    return max_output_size
-        
-def calculate_total_output_size(max_output_size):
-    total_output_size = 1
-    for size in max_output_size.values():
-        total_output_size *= size
-        
-    return total_output_size
+
+def calculate_average_std_dev(data, sample_names):
+    unique_samples = np.unique(sample_names)
+    std_dev_matrix = np.zeros((len(unique_samples), data.shape[1]))
+    for index, sample in enumerate(unique_samples):
+        std_dev_matrix[index, :] = np.std(
+            data[sample_names == sample], axis=0, ddof=1
+        )
+    return std_dev_matrix.mean(axis=0).round(3), std_dev_matrix
+
+
+def calculate_average_std_dev_measurements(data, sample_names):
+    unique_samples = np.unique(sample_names)
+    std_dev_matrix = np.zeros((len(unique_samples), data.shape[1]))
+    group_size = 10
+    for index, sample in enumerate(unique_samples):
+        rows = data[sample_names == sample]
+        groups = math.ceil(rows.shape[0] / group_size)
+        measurement_stds = np.zeros((groups, data.shape[1]))
+        for group in range(groups):
+            measurement_stds[group] = np.std(
+                rows[group * group_size:(group + 1) * group_size],
+                axis=0,
+                ddof=1,
+            )
+        std_dev_matrix[index] = measurement_stds.mean(axis=0).round(3)
+    return std_dev_matrix.mean(axis=0).round(3), std_dev_matrix
+
+
+def calculate_average_std_dev_printing(data, sample_names):
+    unique_samples = np.unique(sample_names)
+    std_dev_matrix = np.zeros((len(unique_samples), data.shape[1]))
+    group_size = 10
+    for index, sample in enumerate(unique_samples):
+        rows = data[sample_names == sample]
+        groups = math.ceil(rows.shape[0] / group_size)
+        printing_means = np.zeros((groups, data.shape[1]))
+        for group in range(groups):
+            printing_means[group] = rows[
+                group * group_size:(group + 1) * group_size
+            ].mean(axis=0)
+        std_dev_matrix[index] = np.std(printing_means, axis=0, ddof=1)
+    return std_dev_matrix.mean(axis=0).round(3), std_dev_matrix
+
+
+def get_optimum_sd(sd_one, sd_two, sd_three):
+    return np.maximum(np.maximum(sd_one, sd_two), sd_three)
+
+
+def calculate_bins_per_wavelength(min_max_array, std_dev_per_wv, scale):
+    bin_edges_list = defaultdict(list)
+    num_bins_per_wv = np.empty(min_max_array.shape[0], dtype=int)
+    for index in range(min_max_array.shape[0]):
+        wavelength, wavelength_min, wavelength_max = min_max_array[index]
+        bin_width = float(scale * std_dev_per_wv[index]) or 1e-10
+        num_bins = max(int(math.ceil((wavelength_max - wavelength_min) / bin_width)), 1)
+        edges = np.arange(
+            wavelength_min,
+            wavelength_min + (num_bins + 1) * bin_width,
+            bin_width,
+        )
+        edges[-1] = max(edges[-1], wavelength_max + 1e-10)
+        bin_edges_list[wavelength] = edges.tolist()
+        num_bins_per_wv[index] = num_bins
+    return bin_edges_list, num_bins_per_wv
+
+
+def assign_bins_per_wavelength(data, bin_edges_list):
+    bin_matrix = np.empty_like(data, dtype=int)
+    for index in range(data.shape[1]):
+        edges = list(bin_edges_list.values())[index]
+        bin_matrix[:, index] = np.clip(
+            np.digitize(data[:, index], edges),
+            1,
+            len(edges),
+        )
+    return bin_matrix
+
+
+def compute_binned_probability(quantized_matrix, wavelengths):
+    distributions = defaultdict(lambda: defaultdict(float))
+    for index, wavelength in enumerate(wavelengths):
+        bins, counts = np.unique(quantized_matrix[:, index], return_counts=True)
+        for bin_index, count in zip(bins, counts):
+            distributions[wavelength][int(bin_index)] = count / quantized_matrix.shape[0]
+    return distributions
+
+
+def compute_conditional_binned_entropy(quantized_matrix, sample_names):
+    conditional_entropy = {}
+    for sample in np.unique(sample_names):
+        curves = quantized_matrix[sample_names == sample]
+        total_entropy = 0.0
+        for column in curves.T:
+            _, counts = np.unique(column, return_counts=True)
+            probabilities = counts / len(column)
+            total_entropy += sum(
+                -probability * math.log2(probability)
+                for probability in probabilities
+                if probability > 0
+            )
+        conditional_entropy[sample] = total_entropy
+    return conditional_entropy, np.mean(list(conditional_entropy.values()))
+
+
+def compute_binned_entropy(binned_distributions, wavelengths):
+    entropy_per_wavelength = []
+    for wavelength in wavelengths:
+        entropy = sum(
+            -probability * math.log2(probability)
+            for probability in binned_distributions[wavelength].values()
+            if probability > 0
+        )
+        entropy_per_wavelength.append((wavelength, entropy))
+    total_entropy = sum(value for _, value in entropy_per_wavelength)
+    return (
+        entropy_per_wavelength,
+        total_entropy / len(entropy_per_wavelength),
+        total_entropy,
+    )
+
+
+def compute_binned_max_entropy(num_bins_per_wv):
+    return np.sum(np.log2(num_bins_per_wv))
+
+
+def system_entropy_efficiency(total_entropy, max_entropy):
+    if max_entropy == 0:
+        return 0.0
+    return (total_entropy / max_entropy) * 100.0
+
 
 def calculate_input_entropy(sample_names):
-    unique_samples, counts = np.unique(sample_names, return_counts=True)
-    total_samples = len(unique_samples)
-    
-    return math.log2(total_samples) if total_samples > 0 else 0
+    return math.log2(len(np.unique(sample_names))) if len(sample_names) else 0
 
-def system_entropy_efficiency(average_entropy, max_entropy):
-    return (average_entropy / max_entropy) * 100 if max_entropy > 0 else 0
 
-def is_greater_than_SHA256_limit(total_output_size):
-    SHA256_limit = 2**256
-    return total_output_size > SHA256_limit
+def compute_binned_information_content_per_sample(
+    quantized_matrix,
+    binned_distributions,
+    wavelengths,
+    sample_names,
+):
+    information = np.zeros(quantized_matrix.shape[0])
+    for row_index, row in enumerate(quantized_matrix):
+        information[row_index] = sum(
+            -math.log2(
+                max(
+                    binned_distributions[wavelength].get(int(row[column_index]), 1e-10),
+                    1e-10,
+                )
+            )
+            for column_index, wavelength in enumerate(wavelengths)
+        )
+    return np.column_stack([sample_names.astype(str), information]), float(information.mean())
 
-def save_numpy_arrays_to_csv(data_array, sample_names, wavelengths, output_filename):
-    data_array_df = pd.DataFrame(data_array, index=sample_names, columns=wavelengths)
-    data_array_df.to_csv(output_filename, index=True)
 
-def save_dict_to_json(data_dict, output_filename):
-    with open(output_filename, 'w') as json_file:
-        json.dump(data_dict, json_file, indent=4)
+def compute_wv_entropy_diff_from_max(binned_distributions, wavelengths):
+    differences = defaultdict(int)
+    for wavelength in wavelengths:
+        distribution = binned_distributions[wavelength]
+        entropy = sum(
+            -probability * math.log2(probability)
+            for probability in distribution.values()
+            if probability > 0
+        )
+        differences[wavelength] = math.log2(len(distribution)) - entropy
+    return differences
 
-def save_output_to_txt(data, output_filename):
-    with open(output_filename, 'w') as f:
-        for item in data:
-            f.write(f"{item}\n")
+
+def plot_json_dict_data(data, output_path):
+    plt.bar(list(data.keys()), list(data.values()), color="blue", edgecolor="blue", width=1.5)
+    plt.title("Differences of every component from max possible entropy")
+    plt.xlabel("Wavelengths")
+    plt.ylabel("Entropy differences")
+    plt.xticks(fontsize=8, rotation=45, ha="right")
+    plt.grid(axis="y", linestyle="--", alpha=0.75)
+    plt.savefig(output_path)
+
+
+def estimate_markov_conditional_entropy(quantized_matrix, order=1):
+    sample_count, wavelength_count = quantized_matrix.shape
+    entropy_per_position = np.zeros(wavelength_count)
+    for position in range(wavelength_count):
+        if position < order:
+            counts = Counter(quantized_matrix[:, position])
+            entropy_per_position[position] = sum(
+                -(count / sample_count) * math.log2(count / sample_count)
+                for count in counts.values()
+            )
+            continue
+        context_counts = defaultdict(Counter)
+        context_totals = Counter()
+        for row in quantized_matrix:
+            context = tuple(row[position - order:position])
+            context_counts[context][row[position]] += 1
+            context_totals[context] += 1
+        entropy_per_position[position] = sum(
+            (context_totals[context] / sample_count)
+            * sum(
+                -(count / context_totals[context])
+                * math.log2(count / context_totals[context])
+                for count in symbol_counts.values()
+            )
+            for context, symbol_counts in context_counts.items()
+        )
+    return entropy_per_position, entropy_per_position.sum()
+
+
+def estimate_adjacent_mutual_information(quantized_matrix, wavelengths):
+    if quantized_matrix.shape[1] != len(wavelengths):
+        raise ValueError("quantized_matrix columns must match wavelengths")
+    mutual_information = {}
+    for index in range(1, quantized_matrix.shape[1]):
+        joint_counts = Counter(zip(quantized_matrix[:, index - 1], quantized_matrix[:, index]))
+        left_counts = Counter(quantized_matrix[:, index - 1])
+        right_counts = Counter(quantized_matrix[:, index])
+        total = float(quantized_matrix.shape[0])
+        mutual_information[float(wavelengths[index])] = sum(
+            (count / total)
+            * math.log2(
+                (count / total)
+                / ((left_counts[left] / total) * (right_counts[right] / total))
+            )
+            for (left, right), count in joint_counts.items()
+        )
+    return mutual_information
