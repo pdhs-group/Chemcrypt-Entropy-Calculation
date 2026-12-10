@@ -10,7 +10,7 @@ def main():
 	get_raw_wv_data = sys.argv[2] if len(sys.argv) > 2 else "n"
 
 	res_loc = init(config,f"Raw_Data_Analysis")
-	sample_mn = init(config,f"Config Spectra")
+	sample_mn = init(config,f"Config_Spectra")
 
 	experiment = ExperimentConfiguration.from_directory(config)
 
